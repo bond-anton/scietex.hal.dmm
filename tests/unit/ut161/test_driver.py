@@ -24,7 +24,8 @@ try:
         UT161E,
         UT161E_CAPABILITIES,
     )
-    from src.scietex.hal.dmm.unit.ut161.codes import RANGES_BY_MODE
+    from src.scietex.hal.dmm.unit.ut161.codes import AUTO_RANGE_MODES, RANGES_BY_MODE
+    from src.scietex.hal.dmm.unit.ut161.driver import _TRACKING_POLLS
     from src.scietex.hal.dmm.unit.ut161.frames import (
         ACK_PAYLOAD,
         MEASUREMENT_LENGTH,
@@ -47,7 +48,8 @@ except ImportError:
         UT161E,
         UT161E_CAPABILITIES,
     )
-    from scietex.hal.dmm.unit.ut161.codes import RANGES_BY_MODE
+    from scietex.hal.dmm.unit.ut161.codes import AUTO_RANGE_MODES, RANGES_BY_MODE
+    from scietex.hal.dmm.unit.ut161.driver import _TRACKING_POLLS
     from scietex.hal.dmm.unit.ut161.frames import (
         ACK_PAYLOAD,
         MEASUREMENT_LENGTH,
@@ -76,6 +78,12 @@ EXIT_MIN_MAX_COMMAND = 0x42
 EXIT_PEAK_COMMAND = 0x4E
 """Leave peak tracking."""
 
+ENTER_MIN_MAX_COMMAND = 0x41
+"""Enter MIN/MAX tracking; holds the range manual."""
+
+ENTER_PEAK_COMMAND = 0x4D
+"""Enter peak tracking; holds the range manual."""
+
 
 def _ack_frame() -> bytes:
     """Build the seven-byte acknowledgement frame."""
@@ -93,7 +101,11 @@ class FakeUt161Transport:
     following queries answer the acknowledgement before the real reply,
     ``stale_frames`` answers each query with the next queued frame instead of
     the real reply, and ``range_lag`` delays a ``0x46`` step by that many
-    measurement reads to model the meter's settle time.
+    measurement reads to model the meter's settle time. Entering MIN/MAX with
+    ``0x41`` or peak with ``0x4D`` holds the range manual; while tracking,
+    ``0x47`` is accepted but leaves the range manual, and ``0x42``/``0x4E``
+    clear the flag and restore auto-range. A mode whose dialed function has no
+    auto-range cannot switch, so ``0x47`` leaves it manual too.
 
     Args:
         mode: The mode byte a measurement frame reports.
@@ -166,14 +178,33 @@ class FakeUt161Transport:
         if command == RANGE_COMMAND:
             self._stage_range()
         elif command == AUTO_COMMAND:
-            self.manual = False
-            self._pending.clear()
+            # Tracking modes hold the range manual and ignore the auto command,
+            # as does any mode whose dialed function cannot auto-range.
+            if not self._tracking() and self._has_auto_range():
+                self.manual = False
+                self._pending.clear()
         elif command == HOLD_COMMAND:
             self.hold = not self.hold
+        elif command == ENTER_MIN_MAX_COMMAND:
+            self.min_max = True
+            self.manual = True
+        elif command == ENTER_PEAK_COMMAND:
+            self.peak_max = True
+            self.manual = True
         elif command == EXIT_MIN_MAX_COMMAND:
             self.min_max = False
+            self.manual = False
         elif command == EXIT_PEAK_COMMAND:
             self.peak_max = False
+            self.manual = False
+
+    def _tracking(self) -> bool:
+        """Whether a tracking mode holds the range manual."""
+        return self.min_max or self.peak_max
+
+    def _has_auto_range(self) -> bool:
+        """Whether the mode's dialed function has auto-range."""
+        return self.mode in AUTO_RANGE_MODES
 
     async def query(self, frame: bytes, *, timeout: float | None = None) -> bytes:
         """Answer one query with a synthetic frame."""
@@ -591,15 +622,111 @@ async def test_set_range_default_restores_auto_range() -> None:
 
 
 @pytest.mark.asyncio
-async def test_set_range_default_works_without_a_range_table() -> None:
-    """``DEF`` restores auto-range even on a mode with no range table."""
+async def test_set_range_default_rejected_without_a_range_table() -> None:
+    """``DEF`` needs auto-range, which a tableless mode cannot provide."""
     fake = FakeUt161Transport(mode=0x14, manual=True)
+    meter = UT161E(fake)
+
+    with pytest.raises(NotImplementedError, match="no auto-range"):
+        await meter.set_range(RangeSelector.DEF)
+
+    assert fake.manual is True
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+async def test_set_range_min_rejected_on_the_frequency_mode() -> None:
+    """The frequency function is auto-range only: ``0x46`` is ignored."""
+    fake = FakeUt161Transport(mode=0x04, range_index=1)
+    fake.display = " 49.99 "
+    meter = UT161E(fake)
+
+    with pytest.raises(NotImplementedError, match="no manual range"):
+        await meter.set_range(RangeSelector.MIN)
+
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+async def test_set_range_default_works_on_the_frequency_mode() -> None:
+    """``DEF`` stays a no-op on frequency because auto-range is already on."""
+    fake = FakeUt161Transport(mode=0x04, range_index=1)
+    fake.display = " 49.99 "
     meter = UT161E(fake)
 
     await meter.set_range(RangeSelector.DEF)
 
     assert fake.manual is False
-    assert fake.commands == [AUTO_COMMAND]
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [0x01, 0x05])
+async def test_set_auto_range_true_rejected_on_a_single_range_mode(
+    mode: int,
+) -> None:
+    """A single-range mode has no auto-range, so enabling raises before a write."""
+    fake = FakeUt161Transport(mode=mode, manual=True)
+    meter = UT161E(fake)
+
+    with pytest.raises(NotImplementedError, match="no auto-range"):
+        await meter.set_auto_range(True)
+
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [0x01, 0x05])
+async def test_set_range_default_rejected_on_a_single_range_mode(
+    mode: int,
+) -> None:
+    """``DEF`` delegates to auto-range, which a single-range mode cannot do."""
+    fake = FakeUt161Transport(mode=mode, manual=True)
+    meter = UT161E(fake)
+
+    with pytest.raises(NotImplementedError, match="no auto-range"):
+        await meter.set_range(RangeSelector.DEF)
+
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+async def test_set_auto_range_rejected_on_the_ampere_position() -> None:
+    """The A position has one 20 A range and no auto-range, so enabling raises."""
+    fake = FakeUt161Transport(mode=0x10, range_index=1, manual=True)
+    meter = UT161E(fake)
+
+    with pytest.raises(NotImplementedError, match="no auto-range"):
+        await meter.set_auto_range(True)
+
+    assert fake.manual is True
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
+async def test_reset_on_a_single_range_mode_succeeds() -> None:
+    """A single-range function is already at its only range: reset skips auto."""
+    fake = FakeUt161Transport(mode=0x01, manual=True, hold=True)
+    meter = UT161E(fake)
+
+    await meter.reset()
+
+    assert fake.hold is False
+    assert fake.manual is True
+    assert AUTO_COMMAND not in fake.commands
+    assert RANGE_COMMAND not in fake.commands
+
+
+@pytest.mark.asyncio
+async def test_set_auto_range_false_on_a_single_range_mode_writes_nothing() -> None:
+    """Disabling on an already-manual single-range meter is a no-op."""
+    fake = FakeUt161Transport(mode=0x01, manual=True)
+    meter = UT161E(fake)
+
+    await meter.set_auto_range(False)
+
+    assert fake.commands == []
+    assert fake.queries == [MEASUREMENT_COMMAND]
 
 
 @pytest.mark.asyncio
@@ -722,8 +849,78 @@ async def test_protocol_defaults_raise_for_unsupported_accessors() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("enter", "attribute"),
+    [
+        (ENTER_MIN_MAX_COMMAND, "min_max"),
+        (ENTER_PEAK_COMMAND, "peak_max"),
+    ],
+)
+async def test_tracking_holds_the_range_and_ignores_auto(
+    enter: int, attribute: str
+) -> None:
+    """Entering MIN/MAX or peak holds the range and ignores ``0x47``."""
+    fake = FakeUt161Transport(mode=0x02)
+    meter = UT161E(fake)
+
+    await meter._send_command(enter)
+    assert (await meter.read_data()).auto_range is False
+    assert getattr(fake, attribute) is True
+
+    await meter._send_command(AUTO_COMMAND)
+    assert (await meter.read_data()).auto_range is False
+    assert getattr(fake, attribute) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("enter", "exit_command", "attribute"),
+    [
+        (ENTER_MIN_MAX_COMMAND, EXIT_MIN_MAX_COMMAND, "min_max"),
+        (ENTER_PEAK_COMMAND, EXIT_PEAK_COMMAND, "peak_max"),
+    ],
+)
+async def test_exiting_tracking_restores_auto_range(
+    enter: int, exit_command: int, attribute: str
+) -> None:
+    """Exiting MIN/MAX or peak clears the flag and restores auto-range."""
+    fake = FakeUt161Transport(mode=0x02)
+    meter = UT161E(fake)
+
+    await meter._send_command(enter)
+    await meter._send_command(exit_command)
+    state = await meter.read_data()
+
+    assert getattr(fake, attribute) is False
+    assert state.auto_range is True
+
+
+@pytest.mark.asyncio
+async def test_await_tracking_returns_the_last_read_on_expiry() -> None:
+    """A flag that never clears is returned, not raised, after the poll bound."""
+    fake = FakeUt161Transport()
+    meter = UT161E(fake)
+
+    measurement = await meter._await_tracking(lambda state: False)
+
+    assert measurement.min_max is None
+    assert len(fake.queries) == _TRACKING_POLLS
+
+
+@pytest.mark.asyncio
+async def test_reset_from_a_clean_state_writes_nothing() -> None:
+    """A meter already neutral needs no control command."""
+    fake = FakeUt161Transport(mode=0x02)
+    meter = UT161E(fake)
+
+    await meter.reset()
+
+    assert fake.commands == []
+
+
+@pytest.mark.asyncio
 async def test_reset_restores_auto_range_and_clears_hold() -> None:
-    """The neutral state enables auto-range and clears display hold."""
+    """The neutral state clears display hold before restoring auto-range."""
     fake = FakeUt161Transport(manual=True, hold=True)
     meter = UT161E(fake)
 
@@ -731,7 +928,7 @@ async def test_reset_restores_auto_range_and_clears_hold() -> None:
 
     assert fake.manual is False
     assert fake.hold is False
-    assert fake.commands == [AUTO_COMMAND, HOLD_COMMAND]
+    assert fake.commands == [HOLD_COMMAND, AUTO_COMMAND]
 
 
 @pytest.mark.asyncio
@@ -743,7 +940,7 @@ async def test_reset_exits_min_max() -> None:
     await meter.reset()
 
     assert fake.min_max is False
-    assert fake.commands == [AUTO_COMMAND, EXIT_MIN_MAX_COMMAND]
+    assert fake.commands == [EXIT_MIN_MAX_COMMAND]
 
 
 @pytest.mark.asyncio
@@ -756,13 +953,13 @@ async def test_reset_exits_peak_tracking() -> None:
 
     assert fake.min_max is False
     assert fake.peak_max is False
-    assert fake.commands == [AUTO_COMMAND, EXIT_PEAK_COMMAND]
+    assert fake.commands == [EXIT_PEAK_COMMAND]
     assert EXIT_MIN_MAX_COMMAND not in fake.commands
 
 
 @pytest.mark.asyncio
 async def test_reset_exits_min_max_and_peak() -> None:
-    """Both tracking modes are left, MIN/MAX before peak."""
+    """Both tracking modes are left, peak before MIN/MAX."""
     fake = FakeUt161Transport(manual=True, min_max=True, peak_max=True)
     meter = UT161E(fake)
 
@@ -770,11 +967,51 @@ async def test_reset_exits_min_max_and_peak() -> None:
 
     assert fake.min_max is False
     assert fake.peak_max is False
-    assert fake.commands == [
-        AUTO_COMMAND,
-        EXIT_MIN_MAX_COMMAND,
-        EXIT_PEAK_COMMAND,
+    assert fake.commands == [EXIT_PEAK_COMMAND, EXIT_MIN_MAX_COMMAND]
+
+
+@pytest.mark.asyncio
+async def test_reset_exits_min_max_before_restoring_auto() -> None:
+    """MIN/MAX holds the range manual, so reset leaves it before auto-range."""
+    fake = FakeUt161Transport(mode=0x02)
+    meter = UT161E(fake)
+    await meter._send_command(ENTER_MIN_MAX_COMMAND)
+
+    await meter.reset()
+
+    measurement = await meter._measurement()
+    assert measurement.auto_range is True
+    assert measurement.min_max is None
+    assert EXIT_MIN_MAX_COMMAND in fake.commands
+    exit_position = fake.commands.index(EXIT_MIN_MAX_COMMAND)
+    auto_positions = [
+        position
+        for position, command in enumerate(fake.commands)
+        if command == AUTO_COMMAND
     ]
+    assert all(exit_position < position for position in auto_positions)
+
+
+@pytest.mark.asyncio
+async def test_reset_exits_peak_before_restoring_auto() -> None:
+    """Peak holds the range manual, so reset leaves it before auto-range."""
+    fake = FakeUt161Transport(mode=0x02)
+    meter = UT161E(fake)
+    await meter._send_command(ENTER_PEAK_COMMAND)
+
+    await meter.reset()
+
+    measurement = await meter._measurement()
+    assert measurement.auto_range is True
+    assert measurement.peak is None
+    assert EXIT_PEAK_COMMAND in fake.commands
+    exit_position = fake.commands.index(EXIT_PEAK_COMMAND)
+    auto_positions = [
+        position
+        for position, command in enumerate(fake.commands)
+        if command == AUTO_COMMAND
+    ]
+    assert all(exit_position < position for position in auto_positions)
 
 
 @pytest.mark.asyncio
@@ -785,7 +1022,7 @@ async def test_reset_skips_auto_range_without_the_capability() -> None:
 
     await meter.reset()
 
-    assert fake.manual is True
+    assert fake.manual is False  # 0x42 restores auto-range on the meter itself
     assert fake.hold is False
     assert fake.min_max is False
     assert AUTO_COMMAND not in fake.commands

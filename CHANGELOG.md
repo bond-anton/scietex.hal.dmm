@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
+### Added
+
+- `AUTO_RANGE_MODES` and `AUTO_ONLY_MODES` in `unit.ut161.codes`, describing
+  which dial functions can auto-range and which are auto-range only.
+- A hardware test covering `reset()` while MIN/MAX tracking is active.
+
+### Fixed
+
+- `UT161E.reset()` now exits HOLD, peak and MIN/MAX tracking before restoring
+  auto-range. Tracking modes hold the range manual and ignore `0x47`, so the
+  previous order raised `UnexpectedResponse` and left the meter in tracking.
+- `set_auto_range(True)` and `set_range(RangeSelector.DEF)` raise
+  `NotImplementedError` on functions without auto-range (mV, duty, continuity,
+  diode, hFE, NCV and the 20 A position) instead of timing out; `reset()`
+  skips the auto-range step there.
+- `set_range()` raises `NotImplementedError` on the frequency function (`0x04`),
+  which is auto-range only: the meter ignores `0x46` and the physical RANGE key
+  only beeps.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

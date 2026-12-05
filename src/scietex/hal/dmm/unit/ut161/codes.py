@@ -19,6 +19,8 @@ Constants:
     MODE_FUNCTIONS: Measurement function of every mode byte.
     MODE_UNITS: Display unit of every mode byte.
     RANGES_BY_MODE: Fixed range table of every ranged mode byte.
+    AUTO_RANGE_MODES: Mode bytes whose dialed function has auto-range.
+    AUTO_ONLY_MODES: Mode bytes whose range is always automatic.
     FLAG_REL: flags1 bit 0, relative measurement.
     FLAG_HOLD: flags1 bit 1, display hold.
     FLAG_MIN: flags1 bit 2, minimum tracking.
@@ -176,6 +178,31 @@ RANGES_BY_MODE: Final[Mapping[int, tuple[Range, ...]]] = {
     ),
 }
 """Fixed ranges per mode byte; a mode absent here has no enumerated ranges."""
+
+AUTO_RANGE_MODES: Final[frozenset[int]] = frozenset(
+    {
+        0x00,
+        0x02,
+        0x04,
+        0x06,
+        0x09,
+        0x0C,
+        0x0D,
+        0x0E,
+        0x0F,
+        0x18,
+        0x19,
+    }
+)
+"""The mode bytes whose dialed function has auto-range. The mV, duty,
+continuity, diode, hFE and NCV functions have a single fixed range, and NCV
+none; the A position (``0x10``/``0x11``) has a single 20 A rung with no
+auto-range, so it is manual-only (verified on hardware)."""
+
+AUTO_ONLY_MODES: Final[frozenset[int]] = frozenset({0x04})
+"""The mode bytes whose range is always automatic. The meter ignores ``0x46`` on
+the frequency function — the physical RANGE key only beeps — so a manual rung
+cannot be selected; ``0x04`` Hz is the only such UT161E mode."""
 
 FLAG_REL: Final = 0x01
 FLAG_HOLD: Final = 0x02

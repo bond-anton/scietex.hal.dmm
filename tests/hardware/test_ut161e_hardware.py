@@ -13,7 +13,7 @@ so the session fixture skips the module unless ``read_data()`` reports
 The tests run cheapest and least state-changing first: identity, the dialed
 function snapshot, one reading, function-selection rejection, unsupported
 accessors, the auto-range and range round-trips, a rejected range index, reset,
-recovery and throughput.
+reset from MIN/MAX, recovery and throughput.
 
 The hidraw node is normally root-owned, so the suite runs as root. The node is
 located from the CH9329 vendor/product pair unless ``DMM_HIDRAW_DEVICE`` names
@@ -315,6 +315,33 @@ async def test_reset_restores_auto_range(connected_meter: HardwareSession) -> No
     assert state.auto_range is True, (
         f"after reset() read_data().auto_range must be True, got {state.auto_range!r}"
     )
+
+
+async def test_reset_exits_min_max(connected_meter: HardwareSession) -> None:
+    """``reset()`` leaves MIN/MAX and restores auto-range."""
+    meter = connected_meter.meter
+
+    # MIN/MAX entry has no public API, so press the protocol command directly.
+    await meter._send_command(0x41)
+    try:
+        tracking = await meter.read_data()
+        assert tracking.auto_range is False, (
+            "entering MIN/MAX must hold the range manual, "
+            f"got auto_range={tracking.auto_range!r}"
+        )
+
+        await meter.reset()
+
+        state = await meter.read_data()
+        assert state.auto_range is True, (
+            "after reset() read_data().auto_range must be True; MIN/MAX holds "
+            "the range manual, so a True flag also proves MIN/MAX was left, "
+            f"got auto_range={state.auto_range!r}"
+        )
+    finally:
+        # Leave MIN/MAX even when an assertion fails, so the shared meter is
+        # clean for the tests that follow; 0x42 is a no-op when not tracking.
+        await meter._send_command(0x42)
 
 
 async def test_recover_keeps_the_transport_usable(

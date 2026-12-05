@@ -33,7 +33,7 @@ from ...base.data import DmmState, Identity, Reading
 from ...base.errors import UnexpectedResponse
 from ...base.protocol import DigitalMultimeterProtocol
 from ...base.transport import TransportProtocol
-from .codes import RANGES_BY_MODE
+from .codes import AUTO_ONLY_MODES, AUTO_RANGE_MODES, RANGES_BY_MODE
 from .frames import (
     MEASUREMENT_LENGTH,
     Measurement,
@@ -73,6 +73,9 @@ or acknowledgement frames are skipped."""
 
 _RANGE_POLLS: Final = 3
 """Most measurement polls one control command may take to show its effect."""
+
+_TRACKING_POLLS: Final = 4
+"""Frames one exit command may need before its flag clears."""
 
 _RANGE_SETTLE_POLLS: Final = 4
 """Most measurement polls one range press may take to show its effect."""
@@ -299,10 +302,11 @@ class UT161(DigitalMultimeterProtocol):
         press is sent only once the previous one is visible. A genuinely lost
         press leaves the state unchanged, and the outer loop presses again.
 
-        ``RangeSelector.DEF`` restores auto-range and works even when the dialed
-        mode has no range table. ``MIN`` and ``MAX`` pick the smallest and
-        largest full scale of the dialed mode. A numeric index is validated
-        against that mode's table before anything is written.
+        ``RangeSelector.DEF`` restores auto-range, so it needs a dialed mode whose
+        function has auto-range and raises ``NotImplementedError`` otherwise.
+        ``MIN`` and ``MAX`` pick the smallest and largest full scale of the
+        dialed mode. A numeric index is validated against that mode's table
+        before anything is written.
 
         Args:
             selector: A device range index, or a ``MIN``/``MAX``/``DEF``
@@ -313,8 +317,9 @@ class UT161(DigitalMultimeterProtocol):
 
         Raises:
             NotImplementedError: ``capabilities.measurement.ranges`` is empty,
-                ``function`` names a function other than the dialed one, or the
-                dialed mode has no enumerated range table.
+                ``function`` names a function other than the dialed one, the
+                dialed mode has no enumerated range table, ``DEF`` is asked on a
+                mode without auto-range, or the dialed mode is auto-range only.
             ValueError: ``selector`` is an index the dialed mode does not have.
             UnexpectedResponse: The range did not settle on the target within
                 the cycling bound.
@@ -330,6 +335,12 @@ class UT161(DigitalMultimeterProtocol):
         if isinstance(selector, RangeSelector) and selector is RangeSelector.DEF:
             await self.set_auto_range(True)
             return
+
+        if measurement.mode in AUTO_ONLY_MODES:
+            raise NotImplementedError(
+                f"mode 0x{measurement.mode:02X} has no manual range; it is "
+                "auto-range only"
+            )
 
         table = RANGES_BY_MODE.get(measurement.mode)
         if table is None:
@@ -378,12 +389,18 @@ class UT161(DigitalMultimeterProtocol):
         auto command or one locking range press, then confirms it by polling the
         next measurement frames.
 
+        Enabling needs a dialed mode with auto-range: a single-range function
+        (mV, duty, continuity, diode, hFE, NCV) has no auto-range to switch to
+        (the meter ignores ``0x47``), so asking for it raises
+        ``NotImplementedError`` instead of timing out. Disabling is unaffected.
+
         Args:
             enabled: Whether the meter should pick the range itself.
 
         Raises:
             NotImplementedError: ``capabilities.measurement.auto_range.write``
-                is false.
+                is false, or ``enabled`` is true and the dialed mode has no
+                auto-range.
             UnexpectedResponse: The switch did not change within the poll bound.
         """
         if not self.capabilities.measurement.auto_range.write:
@@ -392,6 +409,10 @@ class UT161(DigitalMultimeterProtocol):
                 "capability: measurement.auto_range"
             )
         measurement = await self._measurement()
+        if enabled and measurement.mode not in AUTO_RANGE_MODES:
+            raise NotImplementedError(
+                f"mode 0x{measurement.mode:02X} has no auto-range"
+            )
         if measurement.auto_range is enabled:
             return
         await self._send_command(_AUTO_COMMAND if enabled else _RANGE_COMMAND)
@@ -408,21 +429,34 @@ class UT161(DigitalMultimeterProtocol):
         Return the meter to a neutral state.
 
         This is a best-effort neutral state, **not** a factory reset: the meter
-        has no power-on-reset command. Auto-range is restored only when the
-        driver advertises ``measurement.auto_range.write``; HOLD is cleared when
-        set, MIN/MAX tracking is left with ``0x42`` and peak tracking with
-        ``0x4E``, each only when the meter reports it set. Steps the capability
-        set does not support are skipped rather than raising.
+        has no power-on-reset command. MIN/MAX and peak tracking hold the range
+        manual and ignore the auto command, so tracking is exited before
+        auto-range is restored: HOLD is cleared, then peak with ``0x4E``, then
+        MIN/MAX with ``0x42``, each only when the meter reports it set. Each
+        step is confirmed by polling the next measurement frames. Auto-range is
+        restored last, only when the driver advertises
+        ``measurement.auto_range.write`` and the live mode has auto-range. A
+        single-range function is already at its only range, so there is nothing
+        to restore; steps the capability set does not support are skipped rather
+        than raising.
         """
-        if self.capabilities.measurement.auto_range.write:
-            await self.set_auto_range(True)
         measurement = await self._measurement()
         if measurement.hold:
             await self._send_command(_HOLD_COMMAND)
-        if measurement.min_max is not None:
-            await self._send_command(_EXIT_MIN_MAX_COMMAND)
+            measurement = await self._await_tracking(lambda state: not state.hold)
         if measurement.peak is not None:
             await self._send_command(_EXIT_PEAK_COMMAND)
+            measurement = await self._await_tracking(lambda state: state.peak is None)
+        if measurement.min_max is not None:
+            await self._send_command(_EXIT_MIN_MAX_COMMAND)
+            measurement = await self._await_tracking(
+                lambda state: state.min_max is None
+            )
+        if (
+            self.capabilities.measurement.auto_range.write
+            and measurement.mode in AUTO_RANGE_MODES
+        ):
+            await self.set_auto_range(True)
 
     async def recover(self) -> None:
         """Reset the byte pipe after a failed transfer."""
@@ -501,6 +535,24 @@ class UT161(DigitalMultimeterProtocol):
         return after.auto_range is False and (
             before.auto_range is True or after.range_index != before.range_index
         )
+
+    async def _await_tracking(self, done: Callable[[Measurement], bool]) -> Measurement:
+        """
+        Poll until an exit command's effect is visible, or the bound expires.
+
+        An exit command takes effect about one frame later, so the first read
+        after it can still carry the old flag. Polling confirms the flag is gone
+        before the next step; returning the last read on expiry keeps reset
+        best-effort, because a lingering flag must not abort the remaining steps
+        and the stale read would otherwise trigger a second send or an
+        auto-range call while the range is still held.
+        """
+        measurement = await self._measurement()
+        for _ in range(_TRACKING_POLLS - 1):
+            if done(measurement):
+                return measurement
+            measurement = await self._measurement()
+        return measurement
 
     def _require_current_function(
         self,

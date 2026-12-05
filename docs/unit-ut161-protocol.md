@@ -250,15 +250,24 @@ to A.
   Disabling auto-range on an already-manual meter is a no-op: `set_auto_range`
   does not press `0x46`, so it cannot step the rung. Modes with no range table
   (NCV) report `range_index=None` from `read_data` and raise
-  `NotImplementedError` from `get_range`; `set_range(RangeSelector.DEF)` still
-  works there because it only switches auto-range on.
+  `NotImplementedError` from `get_range`. Whether a function can auto-range is a
+  property of the mode byte, not the range-table length: single-range modes (mV,
+  duty, continuity, diode, hFE, NCV) cannot auto-range, so `set_auto_range(True)`
+  and `set_range(RangeSelector.DEF)` raise `NotImplementedError`, and `reset()`
+  skips the auto-range step there. The A position (`0x10`/`0x11`) is manual-only:
+  one 20 A range, no auto-range (`0x47`/`0x46` are ignored), so
+  `set_auto_range(True)` and `set_range(RangeSelector.DEF)` raise there too.
+  The frequency function (`0x04`) is the mirror case: auto-range only. The meter
+  ignores `0x46` and the physical RANGE key only beeps, so `set_range` raises
+  `NotImplementedError` for every manual selector; `RangeSelector.DEF` stays a
+  no-op because auto-range is already on.
 - Not supported: measurement-function selection (physical dial; `0x4C` only
   cycles sub-modes), SCPI (`command_set` empty), error queue, integration rate,
   input-impedance switch. `measurement.functions` is empty; `get_function` /
   `set_function` raise `NotImplementedError`. There is no power-on-reset command;
-  `reset()` is a best-effort neutral state (auto-range on, clear HOLD, exit
-  MIN/MAX with `0x42` and peak with `0x4E`), not a factory reset; steps whose
-  capability is not advertised are skipped rather than raising.
+  `reset()` is best-effort, not a factory reset. MIN/MAX and peak hold the range
+  manual and ignore `0x47`; `0x42`/`0x4E` restore auto-range, so `reset()` exits
+  tracking first, then restores auto-range. Unsupported steps are skipped.
 
 ## 10 References
 
