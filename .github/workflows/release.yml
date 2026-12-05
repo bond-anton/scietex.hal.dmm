@@ -1,13 +1,14 @@
 # Publish the package to PyPI when a version tag is pushed.
 #
-# This workflow is deliberately inert today: it triggers only on a push of a tag
-# matching `v*`, and no tag exists. It has no `workflow_dispatch` trigger and no
-# `release` trigger, so a branch push, a pull request, a manual dispatch or a
-# GitHub release cannot fire it.
+# This workflow triggers only on a push of a tag matching `v*`. It has no
+# `workflow_dispatch` trigger and no `release` trigger, so a branch push, a pull
+# request, a manual dispatch or a GitHub release event cannot fire it. The
+# GitHub Release page is created by the final `release` job after a successful
+# publish; it is an output of the run, never a trigger.
 #
 # The tagged commit is gated before anything is published: `test` runs the same
 # checks CI runs, `build` produces and verifies the distributions, and only then
-# does `deploy` publish them.
+# does `deploy` publish them and `release` create the GitHub Release.
 #
 # Required manual setup before the first tag is pushed:
 #
@@ -95,3 +96,41 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           attestations: true
+
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { in_section = 1; next }
+            in_section && /^## / { exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          # Drop leading and trailing blank lines so the body starts and ends
+          # with actual content.
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' release-notes.md
+          sed -i '/./,$!d' release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Idempotent: a re-run after a successful publish finds the release
+          # already there, so refresh its notes instead of failing on create.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --notes-file release-notes.md --latest --verify-tag
+          fi
