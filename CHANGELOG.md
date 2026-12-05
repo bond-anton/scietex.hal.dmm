@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- USBTMC: terminal failures now force a sysfs power-cycle on the next reset;
-  a cancelled query and a blocked `close()` mark the transport dead, and
-  `reset()` refuses a never-opened or cleanly closed transport.
-
 ## [0.1.0] - 2026-12-05
 
 ### Added
@@ -46,3 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   programming guide and user's guide and corrected against the instrument.
 - `docs/usbtmc-device.md` covering the device node, udev rule, timeout trap and
   recovery procedure.
+
+### Fixed
+
+- USBTMC: terminal failures now force a sysfs power-cycle on the next reset;
+  a cancelled query and a blocked `close()` mark the transport dead, and
+  `reset()` refuses a never-opened or cleanly closed transport.
