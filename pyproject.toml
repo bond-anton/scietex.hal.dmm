@@ -38,6 +38,7 @@ lint = ["ruff", "ty"]
 
 [project.entry-points."scietex.hal.dmm.drivers"]
 rigol_dm3058e = "scietex.hal.dmm.rigol.dm3000:DM3058E"
+unit_ut161e = "scietex.hal.dmm.unit.ut161:UT161E"
 
 [tool.setuptools.dynamic]
 version = { attr = "scietex.hal.dmm.version.__version__" }
@@ -52,7 +53,7 @@ where = ["src"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
-    "hardware: requires a connected RIGOL DM3058E on the configured usbtmc node (set RUN_HARDWARE_TESTS=1)",
+    "hardware: requires a connected instrument on its configured node (set RUN_HARDWARE_TESTS=1)",
 ]
 asyncio_default_fixture_loop_scope = "function"
 

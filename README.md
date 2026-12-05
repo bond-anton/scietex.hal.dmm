@@ -4,21 +4,23 @@ Hardware abstraction layer for digital multimeters.
 
 One driver contract ([`DigitalMultimeterProtocol`](src/scietex/hal/dmm/base/protocol.py)),
 one transport-independent capability model, and vendor drivers behind an
-entry-point registry. The first supported instrument is the RIGOL DM3058E over
-USB-TMC, using the Linux kernel `usbtmc` driver directly with no VISA, no PyUSB
-and no serial dependency.
+entry-point registry. Two instruments are supported: the RIGOL DM3058E over
+USB-TMC through the Linux kernel `usbtmc` driver, and the UNI-T UT161E over USB
+HID through a CH9329 bridge, both with no VISA, no PyUSB and no serial
+dependency.
 
 ## Supported instruments
 
 | Model | Interface | Status |
 |---|---|---|
 | RIGOL DM3058E | USB-TMC (`/dev/usbtmcN`) | implemented |
+| UNI-T UT161E | USB HID (CH9329, `/dev/hidrawN`) | implemented |
 | RIGOL DM3058 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 | RIGOL DM3068 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 
 ## Scope
 
-Implemented:
+The DM3058E driver implements:
 
 - measurement: DCV, ACV, DCI, ACI, 2-wire and 4-wire resistance, frequency,
   period, capacitance, continuity, diode
@@ -27,7 +29,7 @@ Implemented:
   where the meter accepts it
 - instrument identity, error-queue drain, `*RST`, `*CLS`, transport recovery
 
-Not implemented (v1):
+It does not implement (v1):
 
 - buffered/burst acquisition, `CALCulate` math, dB/dBm, relative (REL), limit
   compare, display text
@@ -56,6 +58,11 @@ the kernel-timeout trap and the re-enumeration recovery drill.
 lsusb | grep -i rigol        # 1ab1:09c4 Rigol Technologies DM3000 SERIES
 ls -l /dev/usbtmc0
 ```
+
+The UT161E appears as a CH9329 bridge (`1a86:e429`). Find its node with
+`lsusb | grep -i "1a86:e429"` or `find_hidraw(0x1A86, 0xE429)`; the node is
+root-owned, so grant access with a udev rule or run the test suite with
+`sudo -n`.
 
 ## Usage
 
@@ -86,18 +93,52 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+### UNI-T UT161E
+
+```python
+import asyncio
+
+from scietex.hal.dmm.transport import Ch9329Device
+from scietex.hal.dmm.unit.ut161 import UT161E
+
+
+async def main() -> None:
+    dmm = UT161E(Ch9329Device("/dev/hidraw7"))
+    if await dmm.connect() is not True:
+        raise SystemExit("device did not identify as a UT161E")
+    try:
+        print(await dmm.identify())
+        print(await dmm.read_data())
+        reading = await dmm.measure()
+        print(reading.value, reading.unit, reading.overload)
+        await dmm.set_range(1)       # manual rung on the dialed function
+        await dmm.set_auto_range(True)
+    finally:
+        await dmm.close()
+
+
+asyncio.run(main())
+```
+
+- The rotary dial selects the function and software cannot move it;
+  `measure(function=...)` only accepts the dialed function.
+- Range and auto-range work on the dialed function.
+- There is no SCPI, no error queue, no integration rate and no input-impedance
+  switch.
+
 Drivers are also discoverable through the `scietex.hal.dmm.drivers` entry-point
 group:
 
 ```python
-from scietex.hal.dmm import resolve_driver
+from scietex.hal.dmm.registry import resolve_driver
 
 driver = resolve_driver("rigol_dm3058e")
 ```
 
-For high-rate polling, select the function once and call `measure()` with no
-argument: `measure(function)` sends the function selection and an error-queue
-drain before reading, which costs roughly four times a bare measurement query.
+On the DM3058E, high-rate polling works by selecting the function once and
+calling `measure()` with no argument: `measure(function)` sends the function
+selection and an error-queue drain before reading, which costs roughly four
+times a bare measurement query.
 
 ## Capabilities
 
@@ -114,6 +155,16 @@ caps.input_impedance.options          # (MEG10, GIG10)
 caps.measurement.rate.read            # True; the reply is FAST/MEDIUM/SLOW
 ```
 
+The UT161E advertises no measurement functions because the rotary dial selects
+them:
+
+```python
+from scietex.hal.dmm.unit.ut161 import UT161E
+
+UT161E.capabilities.measurement.functions   # () — the dial picks the function
+UT161E.capabilities.measurement.ranges       # ranges for the dialed function
+```
+
 Check `caps` before calling an optional accessor instead of catching
 `NotImplementedError`.
 
@@ -124,15 +175,20 @@ Check `caps` before calling an optional accessor instead of catching
   tables, rates, accuracy, error model, gotchas for driver authors
 - [docs/usbtmc-device.md](docs/usbtmc-device.md) — device node, permissions,
   timeout behaviour, recovery procedure
+- [docs/unit-ut161-protocol.md](docs/unit-ut161-protocol.md) — UT161 frame
+  format, CH9329 report framing, commands, mode and range tables
 
 ## Testing
 
 ```sh
 pytest                      # offline: fakes and pty-backed transport tests
-RUN_HARDWARE_TESTS=1 pytest -m hardware   # against a connected DM3058E
+RUN_HARDWARE_TESTS=1 pytest -m hardware   # against a connected instrument
 ```
 
-Set `DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`.
+`RUN_HARDWARE_TESTS=1 pytest -m hardware` covers both instruments. Set
+`DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`, and
+`DMM_HIDRAW_DEVICE` to override the hidraw node (default `/dev/hidraw7` via
+`find_hidraw`).
 
 ## License
 

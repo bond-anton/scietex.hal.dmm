@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- UNI-T UT161E driver over USB HID (CH9329 bridge, `/dev/hidrawN`), registered
+  as the `unit_ut161e` entry point.
+- Binary UT161 frame codec: `AB CD <LEN> <payload> <CHK>`, mode/unit/range
+  tables and display decoding for the 22,000-count UT161E.
+- Zero-dependency hidraw transport (`HidrawHandle`) and CH9329 report bridge
+  (`Ch9329Device`) with split-report reassembly and multi-frame reports.
+- UT161E capability profile: read-only identity, range and auto-range control
+  on the dialed function. Function selection is not advertised because the
+  rotary dial cannot be moved from software.
+- Hardware acceptance suite for the UT161E and a `hidraw_path` fixture with the
+  `DMM_HIDRAW_DEVICE` override.
+- Protocol reference `docs/unit-ut161-protocol.md`.
+
+### Fixed
+
+- CH9329 reports that carry several concatenated frames are split by each
+  frame's own length byte; the newest frame is returned as the reply.
+- A stale name frame left by the ack-then-name sequence of `0x5F` no longer
+  poisons the next measurement query; the driver validates the payload shape
+  and retries within a bounded budget.
+- Range selection settles after each `0x46` press instead of counting presses,
+  so a lagging display cannot over-step or wrap past the target.
+- `set_auto_range` is idempotent and no longer steps the rung when disabling an
+  already-manual meter.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

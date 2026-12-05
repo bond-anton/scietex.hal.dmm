@@ -35,3 +35,19 @@ def pytest_collection_modifyitems(
 def usbtmc_path() -> str:
     """Return the USBTMC node the hardware tests drive."""
     return os.environ.get("DMM_USBTMC_DEVICE", "/dev/usbtmc0")
+
+
+@pytest.fixture(scope="session")
+def hidraw_path() -> str:
+    """Return the CH9329 hidraw node the UT161E hardware tests drive."""
+    override = os.environ.get("DMM_HIDRAW_DEVICE")
+    if override:
+        return override
+    try:
+        from src.scietex.hal.dmm.transport.hidraw import find_hidraw  # noqa: PLC0415
+    except ImportError:
+        from scietex.hal.dmm.transport.hidraw import find_hidraw  # noqa: PLC0415
+    path = find_hidraw(0x1A86, 0xE429)
+    if path is None:
+        pytest.skip("no CH9329 hidraw node found; set DMM_HIDRAW_DEVICE")
+    return path
