@@ -13,10 +13,20 @@ import pytest
 
 try:
     from src.scietex.hal.dmm.base.errors import TransportClosed, TransportTimeout
-    from src.scietex.hal.dmm.transport.hidraw import HidrawHandle, find_hidraw
+    from src.scietex.hal.dmm.transport.hidraw import (
+        HidrawBridge,
+        HidrawHandle,
+        find_hidraw,
+        list_bridges,
+    )
 except ImportError:
     from scietex.hal.dmm.base.errors import TransportClosed, TransportTimeout
-    from scietex.hal.dmm.transport.hidraw import HidrawHandle, find_hidraw
+    from scietex.hal.dmm.transport.hidraw import (
+        HidrawBridge,
+        HidrawHandle,
+        find_hidraw,
+        list_bridges,
+    )
 
 
 class PtyPeer:
@@ -93,6 +103,60 @@ def test_find_hidraw_ignores_malformed_entries(tmp_path: Path) -> None:
     write_uevent(root, "hidraw9", "0003:000010C4:0000EA80")
 
     assert find_hidraw(0x10C4, 0xEA80, sysfs_root=str(root)) == "/dev/hidraw9"
+
+
+def test_list_bridges_returns_every_usb_node(tmp_path: Path) -> None:
+    """Each USB node yields its node path and parsed vendor/product IDs."""
+    root = tmp_path / "hidraw"
+    write_uevent(root, "hidraw1", "0003:00001A86:0000E429")
+    write_uevent(root, "hidraw7", "0003:000010C4:0000EA80")
+
+    assert list_bridges(sysfs_root=str(root)) == [
+        HidrawBridge(path="/dev/hidraw1", vendor_id=0x1A86, product_id=0xE429),
+        HidrawBridge(path="/dev/hidraw7", vendor_id=0x10C4, product_id=0xEA80),
+    ]
+
+
+def test_list_bridges_excludes_non_usb_nodes(tmp_path: Path) -> None:
+    """A node on another HID bus is not a bridge."""
+    root = tmp_path / "hidraw"
+    write_uevent(root, "hidraw1", "0005:00001A86:0000E429")
+    write_uevent(root, "hidraw2", "0003:00001A86:0000E429")
+
+    assert list_bridges(sysfs_root=str(root)) == [
+        HidrawBridge(path="/dev/hidraw2", vendor_id=0x1A86, product_id=0xE429)
+    ]
+
+
+def test_list_bridges_skips_torn_down_entries(tmp_path: Path) -> None:
+    """A missing uevent or malformed HID_ID skips only that entry."""
+    root = tmp_path / "hidraw"
+    (root / "hidraw1").mkdir(parents=True)
+    write_uevent(root, "hidraw3", "0003:000010C4")
+    write_uevent(root, "hidraw4", "not-a-hid-id")
+    write_uevent(root, "hidraw5", None)
+    write_uevent(root, "hidraw9", "0003:000010C4:0000EA80")
+
+    assert list_bridges(sysfs_root=str(root)) == [
+        HidrawBridge(path="/dev/hidraw9", vendor_id=0x10C4, product_id=0xEA80)
+    ]
+
+
+def test_list_bridges_sorts_by_node_name(tmp_path: Path) -> None:
+    """Entries come back in stable node-name order regardless of creation order."""
+    root = tmp_path / "hidraw"
+    write_uevent(root, "hidraw2", "0003:000010C4:0000EA80")
+    write_uevent(root, "hidraw10", "0003:00001A86:0000E429")
+
+    assert [bridge.path for bridge in list_bridges(sysfs_root=str(root))] == [
+        "/dev/hidraw10",
+        "/dev/hidraw2",
+    ]
+
+
+def test_list_bridges_on_a_missing_root_is_empty(tmp_path: Path) -> None:
+    """A root with no class entries yields no bridges."""
+    assert list_bridges(sysfs_root=str(tmp_path / "absent")) == []
 
 
 @pytest.mark.asyncio

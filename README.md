@@ -98,12 +98,12 @@ asyncio.run(main())
 ```python
 import asyncio
 
-from scietex.hal.dmm.transport import Ch9329Device
+from scietex.hal.dmm.transport import find_ut161_transport
 from scietex.hal.dmm.unit.ut161 import UT161E
 
 
 async def main() -> None:
-    dmm = UT161E(Ch9329Device("/dev/hidraw7"))
+    dmm = UT161E(find_ut161_transport())
     if await dmm.connect() is not True:
         raise SystemExit("device did not identify as a UT161E")
     try:

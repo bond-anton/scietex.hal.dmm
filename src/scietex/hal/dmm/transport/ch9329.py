@@ -107,6 +107,7 @@ class Ch9329Device:
 
     Attributes:
         is_open (bool): Whether the transport holds a usable open node.
+        path (str): The device node the transport opens.
     """
 
     def __init__(
@@ -131,6 +132,11 @@ class Ch9329Device:
     def is_open(self) -> bool:
         """Whether the transport holds a usable open node."""
         return self._handle.is_open
+
+    @property
+    def path(self) -> str:
+        """The device node the transport opens."""
+        return self._handle.path
 
     async def open(self) -> None:
         """

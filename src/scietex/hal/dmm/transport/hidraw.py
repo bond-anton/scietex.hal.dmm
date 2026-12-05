@@ -19,11 +19,15 @@ before the next write, so a timeout does not require a reset and the raised
 ``requires_recovery = False``.
 
 Classes:
+    HidrawBridge: One USB hidraw node and its vendor/product pair.
     HidrawHandle: The raw-HID report layer.
 
 Exports:
+    DEFAULT_SYSFS_ROOT: The kernel hidraw class directory.
+    HidrawBridge: One USB hidraw node and its vendor/product pair.
     HidrawHandle: The raw-HID report layer.
     find_hidraw: The node path for one USB vendor/product pair.
+    list_bridges: Every USB hidraw node in the class directory.
 """
 
 from __future__ import annotations
@@ -35,17 +39,34 @@ import os
 import select
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, TypeVar
 
 from ..base.errors import TransportClosed, TransportError, TransportTimeout
 
-__all__ = ["HidrawHandle", "find_hidraw"]
+__all__ = [
+    "DEFAULT_SYSFS_ROOT",
+    "HidrawBridge",
+    "HidrawHandle",
+    "find_hidraw",
+    "list_bridges",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class HidrawBridge:
+    """One USB hidraw node and the IDs the kernel reports for it."""
+
+    path: str
+    vendor_id: int
+    product_id: int
+
 
 _DEV_ROOT: Final = "/dev"
 """Directory that holds the character device nodes."""
 
-_DEFAULT_SYSFS_ROOT: Final = "/sys/class/hidraw"
+DEFAULT_SYSFS_ROOT: Final = "/sys/class/hidraw"
 """Directory that holds the kernel hidraw class entries."""
 
 _USB_BUS: Final = 0x0003
@@ -66,29 +87,24 @@ def _parse_hid_id(value: str) -> tuple[int, int, int] | None:
     return bus, vendor, product
 
 
-def find_hidraw(
-    vendor_id: int,
-    product_id: int,
-    *,
-    sysfs_root: str = _DEFAULT_SYSFS_ROOT,
-) -> str | None:
+def list_bridges(*, sysfs_root: str | Path = DEFAULT_SYSFS_ROOT) -> list[HidrawBridge]:
     """
-    Find the hidraw node for one USB vendor/product pair.
+    List every USB hidraw node under the hidraw class directory.
 
     The scan reads ``HID_ID`` from ``<sysfs_root>/hidraw*/device/uevent``. A
     malformed or missing field only skips that entry: a partially torn-down
-    device must not abort the lookup.
+    device must not abort the listing. Nodes on a non-USB bus are omitted.
 
     Args:
-        vendor_id: The USB vendor ID, such as ``0x10C4``.
-        product_id: The USB product ID, such as ``0xEA80``.
         sysfs_root: The hidraw class directory. Tests point this at a synthetic
             tree; production uses the kernel one.
 
     Returns:
-        str | None: ``/dev/<entry name>`` for the first match, or ``None``.
+        list[HidrawBridge]: The bridges in sorted node-name order, possibly
+            empty.
     """
     root = Path(sysfs_root)
+    bridges: list[HidrawBridge] = []
     for entry in sorted(root.glob("hidraw*")):
         try:
             uevent = (entry / "device" / "uevent").read_text(
@@ -103,8 +119,40 @@ def find_hidraw(
             if identifier is None:
                 continue
             bus, vendor, product = identifier
-            if bus == _USB_BUS and vendor == vendor_id and product == product_id:
-                return os.path.join(_DEV_ROOT, entry.name)
+            if bus == _USB_BUS:
+                bridges.append(
+                    HidrawBridge(
+                        path=os.path.join(_DEV_ROOT, entry.name),
+                        vendor_id=vendor,
+                        product_id=product,
+                    )
+                )
+            # HID_ID appears once per uevent; a duplicate line changes nothing.
+            break
+    return bridges
+
+
+def find_hidraw(
+    vendor_id: int,
+    product_id: int,
+    *,
+    sysfs_root: str = DEFAULT_SYSFS_ROOT,
+) -> str | None:
+    """
+    Find the hidraw node for one USB vendor/product pair.
+
+    Args:
+        vendor_id: The USB vendor ID, such as ``0x10C4``.
+        product_id: The USB product ID, such as ``0xEA80``.
+        sysfs_root: The hidraw class directory. Tests point this at a synthetic
+            tree; production uses the kernel one.
+
+    Returns:
+        str | None: ``/dev/<entry name>`` for the first match, or ``None``.
+    """
+    for bridge in list_bridges(sysfs_root=sysfs_root):
+        if bridge.vendor_id == vendor_id and bridge.product_id == product_id:
+            return bridge.path
     return None
 
 

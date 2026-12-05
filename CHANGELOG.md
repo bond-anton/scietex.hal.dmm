@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- UT161 bridge autodetection. `transport.hidraw.list_bridges()` lists every USB
+  hidraw node with its vendor and product IDs.
+  `transport.bridges.find_ut161_transport()` returns a closed `Ch9329Device` for
+  a `1a86:e429` cable and raises the new `UnsupportedBridge` for a `10c4:ea80`
+  CP2110 cable, naming the bridge it found instead of letting the CH9329 report
+  layout time out. `Ch9329Device.path` exposes the node.
+
 ## [0.2.1] - 2026-12-05
 
 ### Added

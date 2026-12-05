@@ -11,7 +11,8 @@
 
 - UNI-T UT161 series (bench unit: UT161E, 22,000-count handheld) with a USB
   module. Two bridge chips are possible: CH9329 (`1a86:e429`) and CP2110
-  (`10c4:ea80`). The bench unit uses CH9329; v0.2.0 implements only CH9329.
+  (`10c4:ea80`). The bench unit uses CH9329; v0.3.0 implements only CH9329 and
+  detects a CP2110 to report it as unsupported.
 - The bridge presents a UART at 9600 baud, 8 data bits, no parity, 1 stop bit, no
   flow control. The line settings are irrelevant for CH9329 (pre-configured) and
   mandatory for CP2110 init.
@@ -48,14 +49,36 @@
   and each frame's own `LEN` decides where that frame ends. A reply that lacks
   `AB CD` or declares an oversized frame is a `FramingError`.
 
-### CP2110 (alternative, not implemented in v0.2.0)
+### CP2110 (detected, not implemented)
 
 - `10c4:ea80`. HID report ID = byte count (1..63) followed by that many UART
   bytes, so a 19-byte frame arrives as ~19 one-byte reports and must be
   reassembled. Needs feature-report init: `41 01` (UART enable),
   `50 00 00 25 80 00 00 03 00` (9600/8N1), `43 02` (purge RX).
-- Do not implement in v0.2.0. The bridge layer is kept separable so a CP2110
-  transport can be added later.
+- Not implemented. The bridge layer is kept separable so a CP2110 transport can
+  be added later; until then, autodetection raises a named error instead of
+  timing out on a CH9329 report layout.
+
+### Bridge autodetection
+
+`transport.bridges.find_ut161_transport()` resolves the cable before a driver is
+built; the UT161E driver stays transport-agnostic.
+
+- `transport.hidraw.list_bridges()` lists every USB node in
+  `/sys/class/hidraw`, parsed from `HID_ID` as `HidrawBridge(path, vendor_id,
+  product_id)`; malformed or torn-down entries are skipped per entry.
+- The first CH9329 (`1a86:e429`) wins and yields a **closed** `Ch9329Device`;
+  the caller writes `UT161E(find_ut161_transport())`.
+- A CP2110 (`10c4:ea80`) raises `transport.bridges.UnsupportedBridge`, a
+  `TransportError` subclass naming the cable:
+  `found CP2110 (10c4:ea80) at /dev/hidraw7; this bridge is not supported by the UT161 transport - use the CH9329 cable`.
+- Any other HID node is ignored; nothing found raises `TransportError` naming
+  `1a86:e429`. A machine with both cables resolves to the CH9329.
+- Detection matches USB IDs only. A CP2110's IDs live in one-time-programmable
+  memory, so a cable programmed with a vendor-specific pair instead of
+  `10c4:ea80` is not recognised. Probing the CP2110 feature report `0x46`
+  (Get Part Number) would identify the chip independently of its IDs but needs
+  verified semantics and hardware; it is future work.
 
 The raw-HID layer (`transport/hidraw.py`) owns one blocking descriptor, moves
 one report per call, runs it on a single worker thread, and bounds each read with
