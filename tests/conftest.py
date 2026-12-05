@@ -1,0 +1,37 @@
+"""Shared pytest configuration for the digital multimeter tests.
+
+Every test module imports the package through ``src`` when pytest runs from a
+source checkout and falls back to the installed distribution otherwise. The shim
+lives in each module because the import has to happen before collection:
+
+    try:
+        from src.scietex.hal.dmm... import ...
+    except ImportError:
+        from scietex.hal.dmm... import ...
+
+The ``hardware`` marker is deselected unless ``RUN_HARDWARE_TESTS=1`` is set, so
+a checkout without a connected meter still reports a clean run.
+"""
+
+import os
+
+import pytest
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Deselect hardware tests unless the operator opted in."""
+    if os.environ.get("RUN_HARDWARE_TESTS") == "1":
+        return
+    kept = [item for item in items if "hardware" not in item.keywords]
+    deselected = [item for item in items if "hardware" in item.keywords]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = kept
+
+
+@pytest.fixture(scope="session")
+def usbtmc_path() -> str:
+    """Return the USBTMC node the hardware tests drive."""
+    return os.environ.get("DMM_USBTMC_DEVICE", "/dev/usbtmc0")
