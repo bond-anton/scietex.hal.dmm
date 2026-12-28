@@ -7,8 +7,10 @@ transport and event loop; the fixture restores the instrument to DCV and closes
 the transport at teardown.
 
 The transport is chosen by ``DMM_TRANSPORT``: ``usbtmc`` (the default) drives
-``/dev/usbtmc0``, ``serial`` drives ``/dev/ttyUSB0`` at 9600 baud. The node can
-be overridden with ``DMM_USBTMC_DEVICE`` or ``DMM_SERIAL_DEVICE``.
+``/dev/usbtmc0``, ``serial`` drives ``/dev/ttyUSB0`` at 9600 baud, ``tcp``
+connects to the SCPI raw socket on port 5025. The node can be overridden with
+``DMM_USBTMC_DEVICE`` or ``DMM_SERIAL_DEVICE``; the TCP endpoint with
+``DMM_TCP_HOST`` and ``DMM_TCP_PORT``.
 
 The tests run cheapest and least state-changing first: identity, error queue,
 function sweep, range tables, rejected range, a floating-input reading, the
@@ -19,6 +21,7 @@ member of that group:
 
     RUN_HARDWARE_TESTS=1 .venv/bin/pytest -m hardware -q
     RUN_HARDWARE_TESTS=1 DMM_TRANSPORT=serial .venv/bin/pytest -m hardware -q
+    RUN_HARDWARE_TESTS=1 DMM_TRANSPORT=tcp .venv/bin/pytest -m hardware -q
 """
 
 from __future__ import annotations
@@ -32,11 +35,13 @@ import pytest_asyncio
 try:
     from src.scietex.hal.dmm.base import MeasurementFunction, RangeSelector
     from src.scietex.hal.dmm.transport.serial import SerialDevice
+    from src.scietex.hal.dmm.transport.tcp import TcpDevice
     from src.scietex.hal.dmm.transport.usbtmc import UsbtmcDevice
     from src.scietex.hal.dmm.unit.ut8806 import RANGES, UT8806E, unit_for
 except ImportError:
     from scietex.hal.dmm.base import MeasurementFunction, RangeSelector
     from scietex.hal.dmm.transport.serial import SerialDevice
+    from scietex.hal.dmm.transport.tcp import TcpDevice
     from scietex.hal.dmm.transport.usbtmc import UsbtmcDevice
     from scietex.hal.dmm.unit.ut8806 import RANGES, UT8806E, unit_for
 
@@ -55,16 +60,20 @@ class HardwareSession:
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def connected_meter(usbtmc_path: str, serial_path: str) -> HardwareSession:
+async def connected_meter(
+    usbtmc_path: str, serial_path: str, tcp_host: str, tcp_port: int
+) -> HardwareSession:
     """Connect one UT8806E for the module and restore defaults afterwards."""
     transport = os.environ.get("DMM_TRANSPORT", "usbtmc").lower()
     if transport == "serial":
         device = SerialDevice(serial_path)
+    elif transport == "tcp":
+        device = TcpDevice(tcp_host, tcp_port)
     elif transport == "usbtmc":
         device = UsbtmcDevice(usbtmc_path)
     else:
         raise pytest.UsageError(
-            f"DMM_TRANSPORT must be 'usbtmc' or 'serial', got {transport!r}"
+            f"DMM_TRANSPORT must be 'usbtmc', 'serial' or 'tcp', got {transport!r}"
         )
     meter = UT8806E(device)
     connected = await meter.connect()

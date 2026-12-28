@@ -1,7 +1,8 @@
 > Extracted from UNI-T's UT8806E programming manual and verified against the
-> bench unit (firmware `V0.01.0085`) over `/dev/usbtmc0`. Probe-verified facts
-> override the manual; where the two disagree, the device is authoritative and
-> the discrepancy is recorded below.
+> bench unit (firmware `V0.01.0085`, later `V1.01.0101`) over `/dev/usbtmc0`,
+> `/dev/ttyUSB0` and the LAN SCPI socket. Probe-verified facts override the
+> manual; where the two disagree, the device is authoritative and the
+> discrepancy is recorded below.
 >
 > This file carries every command, range and timing fact the driver depends on.
 > Keep it in sync with `unit/ut8806/dialect.py` and `unit/ut8806/ranges.py`.
@@ -27,8 +28,9 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
 
 ## 2 Connection facts
 
-- Transport: USB-TMC (`/dev/usbtmcN`) or serial (`/dev/ttyUSB*`, 9600 8N1),
-  `\n` terminator. The same SCPI dialect works over either link.
+- Transport: USB-TMC (`/dev/usbtmcN`), serial (`/dev/ttyUSB*`, 9600 8N1) or
+  TCP (SCPI raw socket, port 5025), `\n` terminator. The same SCPI dialect
+  works over all three links.
 - `*IDN?` model field is `UT8806`; the driver's `MODEL` matches that field.
 - The error queue is queried with `SYST:ERR:NEXT?`. The bare `SYST:ERR?` form
   **wedges the USBTMC endpoint** (errno 110) on this device; only the explicit
@@ -42,6 +44,34 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
   `*OPC?` after `*RST` and does **not** send `*CLS` in `reset()`. A `*CLS`
   followed by a query (as in `connect()`) is fine; the stall is specific to
   `*CLS` followed by a `FUNC` write.
+
+### TCP/IP (LAN) facts
+
+- The bench unit is at `192.168.10.5`, hostname `UNIT.local`, mDNS service
+  `-UT8806#AHM2624330009`. Open ports: **5025** (SCPI raw socket), 111
+  (portmapper), 80 (LXI web page `LXI-UNIT-UT8806`), 49152 (VXI-11). Ports
+  5024 and 23 are closed.
+- SCPI over TCP port 5025 works with the same dialect and `\n` terminator:
+  `*IDN?` → `UNI-T,UT8806,AHM2624330009,SW V0.01.0085\n`, `FUNC?` →
+  `"VOLT:DC"\n`, `MEAS:VOLT:DC?` → e.g. `-0.41559148E-03\n`.
+- **The socket accepts one connection at a time.** A second connection opened
+  while the first is still open wedges (no reply) and leaves the first
+  connection working. The transport therefore holds one connection for the
+  life of the session and never reconnects per query; `reset()` recycles the
+  existing connection.
+- **Firmware `V0.01.0085` was unreliable at accepting a new connection**: a
+  reconnect after a close often timed out or was reset, with no clean cooldown
+  pattern (gaps of 0.5 s and 2 s sometimes worked, 1 s and 3 s sometimes did
+  not), and reconnect churn left `-101,"Invalid character"` or
+  `-350,"Queue overflow"` on the error queue. **Firmware `V1.01.0101` fixed
+  this**: five consecutive close/reconnect cycles at 0.3 s spacing all
+  succeeded, and the error queue stayed clean. The single-connection limit
+  itself is unchanged.
+- **`*RST` wedges the socket on firmware `V0.01.0085`** the same way it wedges
+  the serial link: `*RST` followed by a query timed out. **Firmware
+  `V1.01.0101` fixed this too**: `*RST;*OPC?` returns `0` and the next query
+  succeeds. The driver's `reset()` still waits for `*OPC?` after `*RST` and
+  does not send `*CLS`, which is correct on both firmware versions.
 
 ## 3 Timing
 

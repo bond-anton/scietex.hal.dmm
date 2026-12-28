@@ -1,10 +1,10 @@
 """Byte-level transports for the digital multimeter package.
 
 The subpackage holds the pure framing helpers, the Linux USBTMC transport, the
-serial tty transport, the CH9329 USB-HID bridge transport and the bridge-cable
-autodetection that move those bytes to and from one instrument. Importing it
-opens no device and starts no worker: the transports acquire both when
-``open()`` is awaited.
+serial tty transport, the TCP socket transport, the CH9329 USB-HID bridge
+transport and the bridge-cable autodetection that move those bytes to and from
+one instrument. Importing it opens no device and starts no worker: the
+transports acquire both when ``open()`` is awaited.
 
 Modules:
     bridges: Autodetection of the supported UT161 bridge cable.
@@ -13,6 +13,7 @@ Modules:
     hidraw: The raw-HID report handle and the hidraw node lookup.
     reenumerate: USB re-enumeration for a wedged usbtmc node.
     serial: The asyncio serial transport over ``/dev/ttyUSB*``.
+    tcp: The asyncio TCP transport over a raw SCPI socket.
     usbtmc: The asyncio USBTMC transport over ``/dev/usbtmcN``.
 
 Exports:
@@ -20,6 +21,7 @@ Exports:
     HidrawBridge: One USB hidraw node and its vendor/product pair.
     HidrawHandle: The raw-HID report handle.
     SerialDevice: The serial transport.
+    TcpDevice: The TCP transport.
     UnsupportedBridge: A recognised bridge cable with no UT161 transport.
     UsbtmcDevice: The USBTMC transport.
     authorized_path: Resolve a usbtmc node's sysfs ``authorized`` file.
@@ -46,6 +48,7 @@ from .reenumerate import (
     wait_for_node,
 )
 from .serial import SerialDevice
+from .tcp import TcpDevice
 from .usbtmc import UsbtmcDevice
 
 __all__ = [
@@ -53,6 +56,7 @@ __all__ = [
     "HidrawBridge",
     "HidrawHandle",
     "SerialDevice",
+    "TcpDevice",
     "UnsupportedBridge",
     "UsbtmcDevice",
     "authorized_path",

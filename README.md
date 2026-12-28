@@ -15,7 +15,7 @@ tty, all with no VISA, no PyUSB and no serial dependency.
 |---|---|---|
 | RIGOL DM3058E | USB-TMC (`/dev/usbtmcN`) | implemented |
 | UNI-T UT161E | USB HID (CH9329, `/dev/hidrawN`) | implemented |
-| UNI-T UT8806E | USB-TMC (`/dev/usbtmcN`) or serial (`/dev/ttyUSB*`) | implemented |
+| UNI-T UT8806E | USB-TMC (`/dev/usbtmcN`), serial (`/dev/ttyUSB*`) or TCP (port 5025) | implemented |
 | RIGOL DM3058 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 | RIGOL DM3068 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 
@@ -181,6 +181,23 @@ The serial transport configures the line raw on open and bounds every read
 with `select()`, so a silent device costs one timeout instead of wedging the
 port; stale input is flushed before the next query.
 
+The same driver works over the LAN SCPI raw socket on port 5025 with
+[`TcpDevice`](src/scietex/hal/dmm/transport/tcp.py):
+
+```python
+from scietex.hal.dmm.transport import TcpDevice
+from scietex.hal.dmm.unit.ut8806 import UT8806E
+
+dmm = UT8806E(TcpDevice("192.168.10.5", 5025))
+```
+
+The UT8806E's SCPI socket accepts one connection at a time, so the transport
+holds one connection for the life of the session and never reconnects per
+query; `reset()` recycles the existing connection. Firmware `V0.01.0085` was
+also unreliable at accepting a new connection and wedged on `*RST`; firmware
+`V1.01.0101` fixed both. The driver waits for `*OPC?` after `*RST` and does
+not send `*CLS`, which is correct on both versions.
+
 Drivers are also discoverable through the `scietex.hal.dmm.drivers` entry-point
 group:
 
@@ -257,10 +274,12 @@ RUN_HARDWARE_TESTS=1 pytest -m hardware   # against a connected instrument
 
 `RUN_HARDWARE_TESTS=1 pytest -m hardware` covers both instruments. Set
 `DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`,
-`DMM_SERIAL_DEVICE` to point at a serial node other than `/dev/ttyUSB0`, and
-`DMM_HIDRAW_DEVICE` to override the hidraw node (default `/dev/hidraw7` via
-`find_hidraw`). The UT8806E hardware suite selects its transport with
-`DMM_TRANSPORT=usbtmc` (default) or `DMM_TRANSPORT=serial`.
+`DMM_SERIAL_DEVICE` to point at a serial node other than `/dev/ttyUSB0`,
+`DMM_TCP_HOST` / `DMM_TCP_PORT` to point at a TCP endpoint other than
+`192.168.10.5:5025`, and `DMM_HIDRAW_DEVICE` to override the hidraw node
+(default `/dev/hidraw7` via `find_hidraw`). The UT8806E hardware suite selects
+its transport with `DMM_TRANSPORT=usbtmc` (default), `DMM_TRANSPORT=serial` or
+`DMM_TRANSPORT=tcp`.
 
 ## License
 

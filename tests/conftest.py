@@ -44,6 +44,18 @@ def serial_path() -> str:
 
 
 @pytest.fixture(scope="session")
+def tcp_host() -> str:
+    """Return the host the TCP hardware tests connect to."""
+    return os.environ.get("DMM_TCP_HOST", "192.168.10.5")
+
+
+@pytest.fixture(scope="session")
+def tcp_port() -> int:
+    """Return the SCPI raw-socket port the TCP hardware tests connect to."""
+    return int(os.environ.get("DMM_TCP_PORT", "5025"))
+
+
+@pytest.fixture(scope="session")
 def hidraw_path() -> str:
     """Return the CH9329 hidraw node the UT161E hardware tests drive."""
     override = os.environ.get("DMM_HIDRAW_DEVICE")
