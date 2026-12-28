@@ -68,15 +68,16 @@ class UT8806:
         transport: TransportProtocol,
         *,
         dialect: UT8806Dialect | None = None,
-        timeout: float = 6.0,
+        timeout: float = 10.0,
     ) -> None:
         """
         Args:
             transport: The byte pipe to the meter.
             dialect: The command vocabulary, or ``None`` for the UT8806E dialect.
-            timeout: Per-query deadline in seconds. The default is 6 s because
-                an AC measurement takes about 4.8 s on this device, above the
-                transport's 4.5 s guard.
+            timeout: Per-query deadline in seconds. The default is 10 s because
+                an AC measurement takes about 4.8 s over USBTMC and can exceed
+                6 s over a 9600-baud serial link, above the transport's 4.5 s
+                USBTMC guard.
         """
         self._transport = transport
         self._dialect = dialect if dialect is not None else UT8806Dialect()

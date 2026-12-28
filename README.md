@@ -6,8 +6,8 @@ One driver contract ([`DigitalMultimeterProtocol`](src/scietex/hal/dmm/base/prot
 one transport-independent capability model, and vendor drivers behind an
 entry-point registry. Three instruments are supported: the RIGOL DM3058E over
 USB-TMC through the Linux kernel `usbtmc` driver, the UNI-T UT161E over USB
-HID through a CH9329 bridge, and the UNI-T UT8806E over USB-TMC, all with no
-VISA, no PyUSB and no serial dependency.
+HID through a CH9329 bridge, and the UNI-T UT8806E over USB-TMC or a serial
+tty, all with no VISA, no PyUSB and no serial dependency.
 
 ## Supported instruments
 
@@ -15,7 +15,7 @@ VISA, no PyUSB and no serial dependency.
 |---|---|---|
 | RIGOL DM3058E | USB-TMC (`/dev/usbtmcN`) | implemented |
 | UNI-T UT161E | USB HID (CH9329, `/dev/hidrawN`) | implemented |
-| UNI-T UT8806E | USB-TMC (`/dev/usbtmcN`) | implemented |
+| UNI-T UT8806E | USB-TMC (`/dev/usbtmcN`) or serial (`/dev/ttyUSB*`) | implemented |
 | RIGOL DM3058 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 | RIGOL DM3068 | GPIB / LAN / USB-TMC | planned, shares the DM3000 dialect |
 
@@ -159,12 +159,27 @@ asyncio.run(main())
   family. The error queue is queried with `SYST:ERR:NEXT?`; the bare
   `SYST:ERR?` form wedges the USBTMC endpoint.
 - AC measurements take about 4.8 s on this device, above the transport's 4.5 s
-  guard, so the driver defaults to a 6.0 s per-query timeout.
+  guard, so the driver defaults to a 10.0 s per-query timeout.
 - The device reports ranges as full-scale values, not indices; the driver maps
   between the two.
 - There is no integration-rate control (the device exposes NPLC, not F/M/S) and
   no SCPI command for the input impedance; both capabilities are advertised as
   unsupported.
+
+The same driver works over the RS-232C port (or a USB-serial adapter) with
+[`SerialDevice`](src/scietex/hal/dmm/transport/serial.py). The UT8806E's serial
+port defaults to 9600 baud, 8 data bits, no parity, one stop bit:
+
+```python
+from scietex.hal.dmm.transport import SerialDevice
+from scietex.hal.dmm.unit.ut8806 import UT8806E
+
+dmm = UT8806E(SerialDevice("/dev/ttyUSB0", baud_rate=9600))
+```
+
+The serial transport configures the line raw on open and bounds every read
+with `select()`, so a silent device costs one timeout instead of wedging the
+port; stale input is flushed before the next query.
 
 Drivers are also discoverable through the `scietex.hal.dmm.drivers` entry-point
 group:
@@ -241,9 +256,11 @@ RUN_HARDWARE_TESTS=1 pytest -m hardware   # against a connected instrument
 ```
 
 `RUN_HARDWARE_TESTS=1 pytest -m hardware` covers both instruments. Set
-`DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`, and
+`DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`,
+`DMM_SERIAL_DEVICE` to point at a serial node other than `/dev/ttyUSB0`, and
 `DMM_HIDRAW_DEVICE` to override the hidraw node (default `/dev/hidraw7` via
-`find_hidraw`).
+`find_hidraw`). The UT8806E hardware suite selects its transport with
+`DMM_TRANSPORT=usbtmc` (default) or `DMM_TRANSPORT=serial`.
 
 ## License
 

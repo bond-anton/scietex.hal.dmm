@@ -11,8 +11,9 @@
 ## 1 Device summary
 
 - UNI-T UT8806E, 6½-digit desktop DMM, 1000 V DCV / 750 V ACV / 10 A / 100 MΩ.
-- SCPI over USB-TMC, `\n` terminator. USB VID:PID `0483:5740`, product string
-  `UT8806`.
+- SCPI over USB-TMC or RS-232C, `\n` terminator. USB VID:PID `0483:5740`,
+  product string `UT8806`. The RS-232C port defaults to 9600 baud, 8 data bits,
+  no parity, one stop bit.
 - The dialect is its own, distinct from the RIGOL DM3000 family: the function
   setter takes a quoted short spelling (`FUNC "VOLT:DC"`), the range commands
   are `<function>:RANG` rather than `:MEAS:<function>`, the integration time is
@@ -26,7 +27,8 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
 
 ## 2 Connection facts
 
-- Transport: USB-TMC (`/dev/usbtmcN`), `\n` terminator.
+- Transport: USB-TMC (`/dev/usbtmcN`) or serial (`/dev/ttyUSB*`, 9600 8N1),
+  `\n` terminator. The same SCPI dialect works over either link.
 - `*IDN?` model field is `UT8806`; the driver's `MODEL` matches that field.
 - The error queue is queried with `SYST:ERR:NEXT?`. The bare `SYST:ERR?` form
   **wedges the USBTMC endpoint** (errno 110) on this device; only the explicit
@@ -41,11 +43,13 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
 - AC functions have no NPLC or speed control: the measurement time is fixed by
   the AC filter. `VOLT:AC:BAND` / `CURR:AC:BAND` select the filter bandwidth
   (`3|20|200` Hz) but do not change the measurement time.
-- The transport's default user-space guard is 4.5 s, strictly below the ~5 s
-  kernel read timeout. An AC measurement at ~4.8 s exceeds that guard, so the
-  UT8806 driver defaults to a **6.0 s** per-query timeout. A timed-out query
+- The USBTMC transport's default user-space guard is 4.5 s, strictly below the
+  ~5 s kernel read timeout. An AC measurement at ~4.8 s exceeds that guard, and
+  over a 9600-baud serial link an AC measurement can exceed 6 s, so the UT8806
+  driver defaults to a **10.0 s** per-query timeout. A timed-out USBTMC query
   wedges the endpoint until the kernel timeout clears or the device is
-  re-enumerated.
+  re-enumerated; a serial timeout is bounded by `select()` and does not wedge
+  the port.
 
 ## 4 Function selection
 

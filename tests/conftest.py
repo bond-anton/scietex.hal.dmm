@@ -38,6 +38,12 @@ def usbtmc_path() -> str:
 
 
 @pytest.fixture(scope="session")
+def serial_path() -> str:
+    """Return the serial node the hardware tests drive."""
+    return os.environ.get("DMM_SERIAL_DEVICE", "/dev/ttyUSB0")
+
+
+@pytest.fixture(scope="session")
 def hidraw_path() -> str:
     """Return the CH9329 hidraw node the UT161E hardware tests drive."""
     override = os.environ.get("DMM_HIDRAW_DEVICE")
