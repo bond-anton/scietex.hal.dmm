@@ -39,6 +39,7 @@ lint = ["ruff", "ty"]
 [project.entry-points."scietex.hal.dmm.drivers"]
 rigol_dm3058e = "scietex.hal.dmm.rigol.dm3000:DM3058E"
 unit_ut161e = "scietex.hal.dmm.unit.ut161:UT161E"
+unit_ut8806e = "scietex.hal.dmm.unit.ut8806:UT8806E"
 
 [tool.setuptools.dynamic]
 version = { attr = "scietex.hal.dmm.version.__version__" }

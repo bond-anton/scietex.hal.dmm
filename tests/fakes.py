@@ -33,6 +33,13 @@ try:
     )
     from src.scietex.hal.dmm.rigol.dm3000.ranges import RANGES
     from src.scietex.hal.dmm.transport.framing import split_message
+    from src.scietex.hal.dmm.unit.ut8806.dialect import (
+        FUNCTION_PARAMETERS as UT8806_FUNCTION_PARAMETERS,
+    )
+    from src.scietex.hal.dmm.unit.ut8806.dialect import (
+        RANGE_PARAMETERS as UT8806_RANGE_PARAMETERS,
+    )
+    from src.scietex.hal.dmm.unit.ut8806.ranges import RANGES as UT8806_RANGES
 except ImportError:
     from scietex.hal.dmm.base.capabilities import (
         InputImpedance,
@@ -47,6 +54,13 @@ except ImportError:
     )
     from scietex.hal.dmm.rigol.dm3000.ranges import RANGES
     from scietex.hal.dmm.transport.framing import split_message
+    from scietex.hal.dmm.unit.ut8806.dialect import (
+        FUNCTION_PARAMETERS as UT8806_FUNCTION_PARAMETERS,
+    )
+    from scietex.hal.dmm.unit.ut8806.dialect import (
+        RANGE_PARAMETERS as UT8806_RANGE_PARAMETERS,
+    )
+    from scietex.hal.dmm.unit.ut8806.ranges import RANGES as UT8806_RANGES
 
 
 class FakeTransport:
@@ -325,6 +339,173 @@ class FakeDmmServer(FakeTransport):
         self.rates = dict.fromkeys(MeasurementFunction, Rate.MEDIUM)
         self.trigger = "AUTO"
         self.manual = False
+        self.errors.clear()
+
+    def _push(self, code: int, message: str) -> None:
+        self.errors.append((code, message))
+
+    def _pop_error(self) -> str:
+        if not self.errors:
+            return '0,"No error"'
+        code, message = self.errors.popleft()
+        return f'{code},"{message}"'
+
+
+_UT8806_RANGE_PARAMETERS = {
+    parameter.upper(): function
+    for function, parameter in UT8806_RANGE_PARAMETERS.items()
+}
+_UT8806_FUNCTION_PARAMETERS = {
+    parameter.upper(): function
+    for function, parameter in UT8806_FUNCTION_PARAMETERS.items()
+}
+_UT8806_FUNCTION_RESPONSES = {
+    function.value.upper(): function for function in MeasurementFunction
+}
+_UT8806_FUNCTION_RESPONSES["DIOD"] = MeasurementFunction.DIODE
+
+
+class FakeUt8806Server(FakeTransport):
+    """A stateful fake that answers like a UT8806E.
+
+    The server answers the UT8806E SCPI dialect: quoted ``FUNC`` setter and
+    ``FUNC?`` response (with the diode token truncated to ``"DIOD"``), full-scale
+    range values, ``RANG:AUTO`` booleans, and the ``SYST:ERR:NEXT?`` error
+    queue. The bare ``SYST:ERR?`` form is deliberately unanswered, because it
+    wedges the real endpoint.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str = "UT8806",
+        function: MeasurementFunction = MeasurementFunction.DCV,
+        values: Mapping[MeasurementFunction, str] | None = None,
+    ) -> None:
+        super().__init__(padding=b"\x00\x00\x00\x00")
+        self.model = model
+        self.function = function
+        self.values = {MeasurementFunction.DCV: "+1.04743338E+00"}
+        self.values.update(values or {})
+        self.full_scales = {
+            item: table[0].full_scale for item, table in UT8806_RANGES.items() if table
+        }
+        self.auto_range = dict.fromkeys(MeasurementFunction, True)
+        self.errors: deque[tuple[int, str]] = deque()
+
+    def handle(self, text: str) -> str | None:
+        """Answer one command from the simulated device state."""
+        command = text.strip()
+        normalized = (command[1:] if command.startswith(":") else command).upper()
+
+        if normalized == "*IDN?":
+            return f"UNI-T,{self.model},AHM2624330009,SW V0.01.0085"
+        if normalized == "*CLS":
+            self.errors.clear()
+            return None
+        if normalized == "*RST":
+            self._reset_state()
+            return None
+        if normalized == "*OPC?":
+            return "1"
+        if normalized == "SYST:ERR:NEXT?":
+            return self._pop_error()
+        if normalized == "FUNC?":
+            return f'"{self.function.value}"'
+        if normalized.startswith("FUNC "):
+            self._select_function(normalized[len("FUNC ") :])
+            return None
+        if normalized.endswith("?") and normalized.startswith("MEAS:"):
+            return self._measure(normalized)
+        if normalized.endswith(":RANG:AUTO?"):
+            return self._auto_range_query(normalized)
+        if ":RANG:AUTO " in normalized:
+            self._set_auto_range(normalized)
+            return None
+        if normalized.endswith(":RANG?"):
+            return self._range_query(normalized)
+        if ":RANG " in normalized:
+            self._set_range(normalized)
+            return None
+
+        self._push(-113, "Undefined header")
+        return None
+
+    def _select_function(self, token: str) -> None:
+        parameter = token.strip().strip('"').upper()
+        function = _UT8806_FUNCTION_PARAMETERS.get(parameter)
+        if function is None:
+            self._push(-113, "Undefined header")
+            return
+        self.function = function
+
+    def _measure(self, command: str) -> str | None:
+        body = command[len("MEAS:") : -1]
+        function = _UT8806_FUNCTION_PARAMETERS.get(body)
+        if function is None:
+            self._push(-113, "Undefined header")
+            return None
+        return self.values.get(function, "+0.00000000E+00")
+
+    def _range_query(self, command: str) -> str | None:
+        head = command[: -len(":RANG?")]
+        function = _UT8806_RANGE_PARAMETERS.get(head)
+        if function is None:
+            self._push(-113, "Undefined header")
+            return None
+        return f"{self.full_scales[function]:+E}"
+
+    def _set_range(self, command: str) -> None:
+        head, _, token = command.partition(":RANG ")
+        function = _UT8806_RANGE_PARAMETERS.get(head)
+        table = UT8806_RANGES.get(function, ()) if function is not None else ()
+        if not table:
+            self._push(-113, "Undefined header")
+            return
+        if token == "MIN":
+            self.full_scales[function] = table[0].full_scale
+        elif token == "MAX":
+            self.full_scales[function] = table[-1].full_scale
+        elif token == "DEF":
+            self.full_scales[function] = (
+                table[2].full_scale if len(table) > 2 else table[-1].full_scale
+            )
+        else:
+            try:
+                value = float(token)
+            except ValueError:
+                self._push(-113, "Undefined header")
+                return
+            if not any(
+                abs(item.full_scale - value) <= 1e-6 * abs(item.full_scale)
+                for item in table
+            ):
+                self._push(-222, "Data out of range")
+                return
+            self.full_scales[function] = value
+
+    def _auto_range_query(self, command: str) -> str | None:
+        head = command[: -len(":RANG:AUTO?")]
+        function = _UT8806_RANGE_PARAMETERS.get(head)
+        if function is None:
+            self._push(-113, "Undefined header")
+            return None
+        return "1" if self.auto_range[function] else "0"
+
+    def _set_auto_range(self, command: str) -> None:
+        head, _, token = command.partition(":RANG:AUTO ")
+        function = _UT8806_RANGE_PARAMETERS.get(head)
+        if function is None:
+            self._push(-113, "Undefined header")
+            return
+        self.auto_range[function] = token in {"ON", "1"}
+
+    def _reset_state(self) -> None:
+        self.function = MeasurementFunction.DCV
+        self.full_scales = {
+            item: table[0].full_scale for item, table in UT8806_RANGES.items() if table
+        }
+        self.auto_range = dict.fromkeys(MeasurementFunction, True)
         self.errors.clear()
 
     def _push(self, code: int, message: str) -> None:
