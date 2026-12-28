@@ -198,6 +198,22 @@ also unreliable at accepting a new connection and wedged on `*RST`; firmware
 `V1.01.0101` fixed both. The driver waits for `*OPC?` after `*RST` and does
 not send `*CLS`, which is correct on both versions.
 
+The same driver works over VXI-11 with
+[`Vxi11Device`](src/scietex/hal/dmm/transport/vxi11.py), which wraps the
+[`scietex.vxi11`](https://github.com/bond-anton/scietex.vxi11) client:
+
+```python
+from scietex.hal.dmm.transport import Vxi11Device
+from scietex.hal.dmm.unit.ut8806 import UT8806E
+
+dmm = UT8806E(Vxi11Device("192.168.10.5", "inst0"))
+```
+
+The transport resolves the core channel port through the portmapper, creates
+one link for the life of the session and destroys it on close; `reset()`
+destroys the link and creates a new one. The VXI-11 link is independent of the
+SCPI raw socket, so the two can be used at the same time.
+
 Drivers are also discoverable through the `scietex.hal.dmm.drivers` entry-point
 group:
 
@@ -276,10 +292,12 @@ RUN_HARDWARE_TESTS=1 pytest -m hardware   # against a connected instrument
 `DMM_USBTMC_DEVICE` to point at a node other than `/dev/usbtmc0`,
 `DMM_SERIAL_DEVICE` to point at a serial node other than `/dev/ttyUSB0`,
 `DMM_TCP_HOST` / `DMM_TCP_PORT` to point at a TCP endpoint other than
-`192.168.10.5:5025`, and `DMM_HIDRAW_DEVICE` to override the hidraw node
-(default `/dev/hidraw7` via `find_hidraw`). The UT8806E hardware suite selects
-its transport with `DMM_TRANSPORT=usbtmc` (default), `DMM_TRANSPORT=serial` or
-`DMM_TRANSPORT=tcp`.
+`192.168.10.5:5025`, `DMM_VXI11_HOST` / `DMM_VXI11_DEVICE` to point at a
+VXI-11 endpoint other than `192.168.10.5` / `inst0`, and `DMM_HIDRAW_DEVICE` to
+override the hidraw node (default `/dev/hidraw7` via `find_hidraw`). The
+UT8806E hardware suite selects its transport with `DMM_TRANSPORT=usbtmc`
+(default), `DMM_TRANSPORT=serial`, `DMM_TRANSPORT=tcp` or
+`DMM_TRANSPORT=vxi11`.
 
 ## License
 

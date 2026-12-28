@@ -15,6 +15,7 @@ Modules:
     serial: The asyncio serial transport over ``/dev/ttyUSB*``.
     tcp: The asyncio TCP transport over a raw SCPI socket.
     usbtmc: The asyncio USBTMC transport over ``/dev/usbtmcN``.
+    vxi11: The asyncio VXI-11 transport over the ``scietex.vxi11`` client.
 
 Exports:
     Ch9329Device: The CH9329 bridge transport.
@@ -24,6 +25,7 @@ Exports:
     TcpDevice: The TCP transport.
     UnsupportedBridge: A recognised bridge cable with no UT161 transport.
     UsbtmcDevice: The USBTMC transport.
+    Vxi11Device: The VXI-11 transport.
     authorized_path: Resolve a usbtmc node's sysfs ``authorized`` file.
     cycle_authorization: Power-cycle one USB device through sysfs.
     encode_command: Encode a SCPI command and append its terminator.
@@ -50,6 +52,7 @@ from .reenumerate import (
 from .serial import SerialDevice
 from .tcp import TcpDevice
 from .usbtmc import UsbtmcDevice
+from .vxi11 import Vxi11Device
 
 __all__ = [
     "Ch9329Device",
@@ -59,6 +62,7 @@ __all__ = [
     "TcpDevice",
     "UnsupportedBridge",
     "UsbtmcDevice",
+    "Vxi11Device",
     "authorized_path",
     "cycle_authorization",
     "encode_command",

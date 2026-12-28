@@ -28,9 +28,9 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
 
 ## 2 Connection facts
 
-- Transport: USB-TMC (`/dev/usbtmcN`), serial (`/dev/ttyUSB*`, 9600 8N1) or
-  TCP (SCPI raw socket, port 5025), `\n` terminator. The same SCPI dialect
-  works over all three links.
+- Transport: USB-TMC (`/dev/usbtmcN`), serial (`/dev/ttyUSB*`, 9600 8N1),
+  TCP (SCPI raw socket, port 5025) or VXI-11 (core channel, port 49152),
+  `\n` terminator. The same SCPI dialect works over all four links.
 - `*IDN?` model field is `UT8806`; the driver's `MODEL` matches that field.
 - The error queue is queried with `SYST:ERR:NEXT?`. The bare `SYST:ERR?` form
   **wedges the USBTMC endpoint** (errno 110) on this device; only the explicit
@@ -72,6 +72,22 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
   `V1.01.0101` fixed this too**: `*RST;*OPC?` returns `0` and the next query
   succeeds. The driver's `reset()` still waits for `*OPC?` after `*RST` and
   does not send `*CLS`, which is correct on both firmware versions.
+
+### VXI-11 facts
+
+- The device serves the VXI-11 core channel (RPC program `0x0607AF`, version 1)
+  on port **49152**, resolved through the portmapper on port 111. The device
+  name is `inst0`.
+- `create_link` answers `max_recv_size = 1024`, so every `device_write` block
+  and every `device_read` request is capped at 1024 bytes; the client chunks
+  writes and loops reads until the device signals `RX_END`.
+- The VXI-11 link is independent of the SCPI raw socket on port 5025: both can
+  be open at the same time, and the single-connection limit of the raw socket
+  does not apply to the VXI-11 link.
+- The same SCPI dialect and `\n` terminator work over VXI-11: `*IDN?` →
+  `UNI-T,UT8806,AHM2624330009,SW V1.01.0101\n`, `MEAS:VOLT:DC?` → a numeric
+  reading. The full 9-test hardware sweep passes over VXI-11 on firmware
+  `V1.01.0101`.
 
 ## 3 Timing
 

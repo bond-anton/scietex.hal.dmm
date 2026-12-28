@@ -56,6 +56,18 @@ def tcp_port() -> int:
 
 
 @pytest.fixture(scope="session")
+def vxi11_host() -> str:
+    """Return the host the VXI-11 hardware tests connect to."""
+    return os.environ.get("DMM_VXI11_HOST", "192.168.10.5")
+
+
+@pytest.fixture(scope="session")
+def vxi11_device() -> str:
+    """Return the VXI-11 device name the hardware tests open."""
+    return os.environ.get("DMM_VXI11_DEVICE", "inst0")
+
+
+@pytest.fixture(scope="session")
 def hidraw_path() -> str:
     """Return the CH9329 hidraw node the UT161E hardware tests drive."""
     override = os.environ.get("DMM_HIDRAW_DEVICE")
