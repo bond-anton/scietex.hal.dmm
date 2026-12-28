@@ -271,13 +271,15 @@ async def test_set_function_raises_on_a_rejected_command() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reset_writes_rst_and_cls() -> None:
-    """Reset sends *RST then *CLS."""
+async def test_reset_writes_rst_and_waits_for_opc() -> None:
+    """Reset sends *RST and waits for *OPC?; *CLS is not sent."""
     meter, server = await connected_server()
+    writes_before = len(server.written_texts)
 
     await meter.reset()
 
-    assert server.written_texts[-2:] == ["*RST", "*CLS"]
+    assert server.written_texts[writes_before:] == ["*RST"]
+    assert server.queried_texts[-1] == "*OPC?"
 
 
 @pytest.mark.asyncio

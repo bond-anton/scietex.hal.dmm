@@ -183,9 +183,15 @@ class UT8806:
         return tuple(errors)
 
     async def reset(self) -> None:
-        """Reset the meter and clear its status."""
+        """Reset the meter.
+
+        ``*RST`` takes about 4 s to complete on this device, so the driver
+        waits for ``*OPC?`` before returning. ``*RST`` already clears the error
+        queue; a ``*CLS`` sent after it puts the device into a slow state where
+        the next ``FUNC`` write stalls for over 10 s, so it is not sent.
+        """
         await self._write(self._dialect.reset())
-        await self._write(self._dialect.clear_status())
+        await self._query(self._dialect.operation_complete())
 
     async def recover(self) -> None:
         """Reset the byte pipe, clear the status and drain the error queue."""

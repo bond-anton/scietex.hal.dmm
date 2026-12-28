@@ -35,6 +35,13 @@ UNI-T,UT8806,AHM2624330009,SW V0.01.0085
   `:NEXT` form replies.
 - Set commands are written without a following read; the transport's
   `write()`/`query()` split handles this.
+- `*RST` takes about 4 s to complete. A `*CLS` sent after `*RST` (or after any
+  `*CLS` followed by a `FUNC` write) puts the device into a slow state where
+  the next `FUNC` write stalls for over 10 s and the serial link stops
+  answering. `*RST` already clears the error queue, so the driver waits for
+  `*OPC?` after `*RST` and does **not** send `*CLS` in `reset()`. A `*CLS`
+  followed by a query (as in `connect()`) is fine; the stall is specific to
+  `*CLS` followed by a `FUNC` write.
 
 ## 3 Timing
 
